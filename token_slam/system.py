@@ -2,7 +2,7 @@
 import time
 import numpy as np
 import torch
-from solv3r.streaming import StreamResult, _relative, _sync
+from eval.streaming import StreamResult, _relative, _sync
 from .map import Keyframe, TokenMap
 from .solver import TokenSolver
 

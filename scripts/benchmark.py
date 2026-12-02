@@ -3,10 +3,12 @@ import argparse,json,sys,time
 from pathlib import Path
 import numpy as np
 import torch
-ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'third-party/solv3r'))
-from solv3r import Solv3R,StreamingSolver,list_images,load_images
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+from solv3r_star import Solv3R
+from utils.images import list_images,load_images
+from eval.streaming import StreamingSolver
 from token_slam import TokenSLAM,Config
-from solv3r.streaming import _sync
+from eval.streaming import _sync
 
 class TracedBaseline(StreamingSolver):
     def __init__(self,model):

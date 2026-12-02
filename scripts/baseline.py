@@ -2,8 +2,10 @@
 import argparse,sys
 from pathlib import Path
 import numpy as np
-ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'third-party/solv3r'))
-from solv3r import Solv3R,StreamingSolver,list_images,load_images
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+from solv3r_star import Solv3R
+from utils.images import list_images,load_images
+from eval.streaming import StreamingSolver
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--frames',required=True);p.add_argument('--checkpoint');p.add_argument('--out',required=True);p.add_argument('--max-frames',type=int)
 a=p.parse_args(); paths=list_images(a.frames,1,a.max_frames); size=load_images(paths[:1]).shape[-2:]
 model=Solv3R.from_pretrained(a.checkpoint);solver=StreamingSolver(model,'S4',depth=True)

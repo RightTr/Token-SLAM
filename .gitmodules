@@ -1,3 +1,0 @@
-[submodule "third-party/solv3r"]
-	path = third-party/solv3r
-	url = https://github.com/ubc-vision/solv3r.git

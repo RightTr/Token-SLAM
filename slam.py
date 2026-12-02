@@ -1,18 +1,16 @@
 """Run Token-SLAM's S4-compatible continuous streaming solver."""
 import argparse
 import json
-import sys
 from pathlib import Path
 import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / 'third-party/solv3r'))
-from solv3r import Solv3R, list_images, load_images
-from solv3r.streaming import StreamResult
-from solv3r.viewer import save_stream_viewer
-from solv3r.viewer.pack import to_u8
+from solv3r_star import Solv3R
+from utils.images import list_images, load_images
+from eval.streaming import StreamResult
+from eval.viewer import save_stream_viewer
+from eval.viewer.pack import to_u8
 from token_slam import TokenSLAM, load_config
 
 

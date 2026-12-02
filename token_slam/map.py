@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import torch
-from solv3r.model import Context
+from solv3r_star.model import Context
 
 
 @dataclass

@@ -1,6 +1,6 @@
 """Thin wrapper around the pinned upstream Solv3R solver primitives."""
 import torch
-from solv3r.model import autocast
+from solv3r_star.model import autocast
 
 
 class TokenSolver:
@@ -50,7 +50,7 @@ class TokenSolver:
         Legacy files do not preserve each node's decoding scale; require the caller to
         supply the alignment rather than silently presenting local coordinates as world geometry.
         """
-        from solv3r.streaming import _relative
+        from eval.streaming import _relative
         ids = list(ids)
         reference_pose = torch.as_tensor(reference_pose).cpu()
         selected = [0] + [i for i in ids if i != 0]
