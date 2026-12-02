@@ -17,7 +17,7 @@ from .frame import Frame, KeyframeDatabase, UniformKeyframeSelector
 from .graph import FactorGraph
 from .retrieval import RetrievalDatabase
 from .solver import GraphSolver
-from .evaluate import save_log, save_trajectory
+from ..eval.evaluate import save_log, save_trajectory
 
 
 def run_legacy(args, cfg, model, paths, size):

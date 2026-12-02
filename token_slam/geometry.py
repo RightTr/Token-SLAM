@@ -1,6 +1,6 @@
 """Checked Sim(3) alignment for future local mapping; no solver side effects."""
 import numpy as np
-from .evaluate import align_sim3
+from ..eval.evaluate import align_sim3
 
 
 def align_boundaries(local, world, *, min_spread=1e-6, min_rank_ratio=1e-3,
