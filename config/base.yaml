@@ -1,0 +1,19 @@
+system: {device: cuda, mode: graph-only, monocular: true}
+keyframe: {interval: 3, tracking_calls: 2}
+solver:
+  anchors: 4
+  anchor_calls: 16
+  calls: 4
+  recent: 4
+  memory: 16
+  memory_stride: 16
+  warm_start: true
+  use_kv_cache: true
+  reject_abnormal_scale: false
+  max_scale_ratio: 10.0
+  refresh: {enabled: true, interval: 4, threshold: 0.02}
+graph: {temporal_radius: 3, max_active: 5, max_held: 20, keep_anchors: true}
+retrieval: {enabled: false, top_k: 3, temporal_exclusion: 10}
+storage: {offload_inactive: true, preserve_hidden_states: true}
+mapping: {save_arrival_geometry: true, update_latest_geometry: true, depth_update_interval: 1}
+evaluation: {save_graph: true, save_solver_log: true, save_trajectory: true, save_pointcloud: true}
