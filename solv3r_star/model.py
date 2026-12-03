@@ -107,13 +107,10 @@ class Solv3R(nn.Module):
             checkpoint = hf_hub_download(checkpoint, WEIGHTS_FILE)
         model = cls()
         missing, unexpected = model.load_state_dict(remap_checkpoint(load_file(checkpoint)), strict=False)
-        new_prefixes = ("net.conditioning.", "net.pose_encoder.", "net.depth_encoder.")
-        if unexpected or any(not key.startswith(new_prefixes) for key in missing):
+        if unexpected or any(not key.startswith("net.conditioning.") for key in missing):
             raise RuntimeError(f"checkpoint mismatch: missing={missing}, unexpected={unexpected}")
         model.requires_grad_(False)
         model.net.conditioning.requires_grad_(True)
-        model.net.pose_encoder.requires_grad_(True)
-        model.net.depth_encoder.requires_grad_(True)
         model.source = os.path.abspath(checkpoint)       # the weights file that was loaded
         return model.eval().to(device)
 
@@ -194,20 +191,22 @@ class Solv3R(nn.Module):
         return self.net.block.forward_cached(z, ctx.x0, ctx.pos, cache)
 
     # ------------------------------------------------------------------ decoding
-    def decode(self, z, ctx: Context, intrinsics=None, poses=None, depth=None):
-        """Joint pose/depth decode with optional fixed geometry and shared intrinsics."""
+    def decode(self, z, ctx: Context, intrinsics=None, z_pose=None, z_depth=None,
+               fixed_pose=False, fixed_depth=False):
+        """Joint decode; historical branch states can provide fixed features."""
         with autocast():
-            return self.net.decode(z, ctx.H, ctx.W, ctx.pos, K=intrinsics, poses=poses, depth=depth)
+            return self.net.decode(z, ctx.H, ctx.W, ctx.pos, K=intrinsics, z_pose=z_pose, z_depth=z_depth,
+                                   fixed_pose=fixed_pose, fixed_depth=fixed_depth)
 
-    def decode_pose(self, z, ctx: Context, depth=None, intrinsics=None):
-        """Camera-to-world poses; a fixed depth can condition this branch independently."""
+    def decode_pose(self, z, ctx: Context, z_depth=None):
+        """Camera-to-world poses, optionally conditioned on historical depth state."""
         with autocast():
-            return self.net.decode_pose(z, ctx.H, ctx.W, ctx.pos, depth=depth, K=intrinsics)
+            return self.net.decode_pose(z, ctx.H, ctx.W, ctx.pos, z_depth=z_depth)
 
-    def decode_depth(self, z, ctx: Context, poses=None):
-        """Depth maps; fixed camera-to-world poses can condition this branch independently."""
+    def decode_depth(self, z, ctx: Context, z_pose=None):
+        """Depth maps, optionally conditioned on historical pose state."""
         with autocast():
-            return self.net.decode_depth(z, ctx.H, ctx.W, ctx.pos, poses=poses)
+            return self.net.decode_depth(z, ctx.H, ctx.W, ctx.pos, z_pose=z_pose)
 
     def decode_intrinsics(self, z, ctx: Context):
         """One shared intrinsics matrix predicted by the original camera head."""
