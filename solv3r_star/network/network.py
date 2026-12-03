@@ -8,6 +8,8 @@ import torch
 from torch import nn
 
 from .block import SolverBlock
+from .cameras import pose_enc_to_extri_intri, to4x4
+from .conditioning import BidirectionalAdaLN, DepthPatchEncoder, PoseEncoder, camera_rays
 from .dinov2 import DinoV2Encoder
 from .heads import CameraHead, DecoderHead
 from .rope import PositionGetter, RotaryPositionEmbedding2D
@@ -45,6 +47,9 @@ class Solv3RNetwork(nn.Module):
         self.ray_head = DecoderHead(out_dim=6, head_type="linear", **head_kw)
         self.depth_head = DecoderHead(out_dim=2, head_type="conv", **head_kw)
         self.camera_head = CameraHead(head_dim, head_dim, pose_dim=9)
+        self.conditioning = BidirectionalAdaLN(head_dim, head_depth)
+        self.pose_encoder = PoseEncoder(head_dim)
+        self.depth_encoder = DepthPatchEncoder(head_dim, patch_size, self.patch_start_idx)
         self.register_buffer("_mean", torch.FloatTensor(_RESNET_MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("_std", torch.FloatTensor(_RESNET_STD).view(1, 3, 1, 1), persistent=False)
 
@@ -70,30 +75,78 @@ class Solv3RNetwork(nn.Module):
         return torch.cat([special, pos], dim=1)
 
     # ------------------------------------------------------------------ outputs
-    def decode(self, z, H, W, pos):
-        """States (S, P, C) -> depth (S, H, W, 1), depth_conf (S, H, W), rays (S, H, W, 6), world_points (S, H, W, 3),
-        world_points_conf, pose_enc (S, 9). The heads run per view, in chunks of decode_chunk_size views."""
+    def _tokens(self, z, pos, depth=None, poses=None, K=None, run_pose=True, run_depth=True):
+        """Run only the requested branches; implicit cross-branch features are detached."""
+        pose = self.ray_head.proj_in(z) if run_pose else None
+        dense = self.depth_head.proj_in(z) if run_depth else None
+        fixed_pose = self.pose_encoder(poses, z.shape[1]) if poses is not None else None
+        fixed_depth = self.depth_encoder(depth, K) if depth is not None else None
+        for i, (pose_block, depth_block) in enumerate(zip(self.ray_head.blocks, self.depth_head.blocks)):
+            p = pose_block(pose, pos=pos) if pose is not None else None
+            d = depth_block(dense, pos=pos) if dense is not None else None
+            pose_condition = fixed_pose if fixed_pose is not None else p
+            depth_condition = fixed_depth if fixed_depth is not None else d
+            if p is not None and depth_condition is not None:
+                p = self.conditioning.depth_to_pose[i](p, depth_condition.detach() if depth is None else depth_condition)
+            if d is not None and pose_condition is not None:
+                d = self.conditioning.pose_to_depth[i](d, pose_condition.detach() if poses is None else pose_condition)
+            pose, dense = p, d
+        return pose, dense
+
+    def decode_intrinsics(self, z, H, W, pos):
+        """Predict one shared K from the original camera head when K is not supplied."""
+        pose_enc = self.decode_cameras(z, pos).float()
+        _, K = pose_enc_to_extri_intri(pose_enc, (H, W))
+        return K.mean(dim=0)
+
+    def decode_pose(self, z, H, W, pos, depth=None, K=None):
+        if depth is not None and K is None:
+            K = self.decode_intrinsics(z, H, W, pos)
+        pose, _ = self._tokens(z, pos, depth=depth, K=K, run_depth=False)
+        pose_enc = self.camera_head(pose[:, 0]).float()
+        extrinsics, _ = pose_enc_to_extri_intri(pose_enc, (H, W))
+        return to4x4(extrinsics)
+
+    def decode_depth(self, z, H, W, pos, poses=None):
+        _, dense = self._tokens(z, pos, poses=poses, run_pose=False)
+        output = self.depth_head.dense(dense, H, W, self.patch_start_idx)
+        return torch.exp(output[:, :1].clamp(max=15.0)).movedim(1, -1)
+
+    def decode(self, z, H, W, pos, K=None, poses=None, depth=None):
+        """Joint decoder with optional fixed geometry; returns the original output dictionary."""
         S = z.shape[0]
-        rays, depth, cam_tokens = [], [], []
+        if K is None and depth is not None:
+            K = self.decode_intrinsics(z, H, W, pos)
+        rays, depths, cam_tokens = [], [], []
         for s in range(0, S, self.decode_chunk_size):
             f, p = z[s:s + self.decode_chunk_size], pos[s:s + self.decode_chunk_size]
-            ray_out, ray_features = self.ray_head(f, H=H, W=W, patch_start_idx=self.patch_start_idx, pos=p)
-            depth_out, _ = self.depth_head(f, H=H, W=W, patch_start_idx=self.patch_start_idx, pos=p)
-            rays.append(ray_out)
-            depth.append(depth_out)
-            cam_tokens.append(ray_features[:, 0])
-        cat = lambda xs: xs[0] if len(xs) == 1 else torch.cat(xs, dim=0)  # noqa: E731
-        rays = cat(rays).movedim(1, -1).contiguous().view(S, H, W, 6)
-        depth, conf = torch.split(cat(depth).movedim(1, -1).contiguous(), [1, 1], dim=-1)
-        depth = torch.exp(depth.clamp(max=15.0)).view(S, H, W, 1)          # bf16-safe ceiling on the exponent
+            pose_features, depth_features = self._tokens(
+                f, p, depth=None if depth is None else depth[s:s + self.decode_chunk_size],
+                poses=None if poses is None else poses[s:s + self.decode_chunk_size], K=K)
+            rays.append(self.ray_head.dense(pose_features, H, W, self.patch_start_idx))
+            depths.append(self.depth_head.dense(depth_features, H, W, self.patch_start_idx))
+            cam_tokens.append(pose_features[:, 0])
+        rays = torch.cat(rays).movedim(1, -1).contiguous().view(S, H, W, 6)
+        depth_logits, conf = torch.cat(depths).movedim(1, -1).contiguous().split([1, 1], dim=-1)
+        depth = (torch.exp(depth_logits.clamp(max=15.0)).view(S, H, W, 1)
+                 if depth is None else depth.reshape(S, H, W, 1))
         conf = (torch.exp(conf.squeeze(-1)) + 1.0).view(S, H, W)
+        pose_enc = self.camera_head(torch.cat(cam_tokens)).float()
+        extrinsics, predicted_K = pose_enc_to_extri_intri(pose_enc, (H, W))
+        if K is None:
+            K = predicted_K.mean(dim=0)
+        c2w = to4x4(extrinsics) if poses is None else poses
+        local = camera_rays(K, H, W, z.device)[None] * depth.float()
+        world_points = torch.einsum("sij,shwj->shwi", c2w[:, :3, :3].float(), local) + c2w[:, None, None, :3, 3]
         return {
-            "world_points": rays[..., 3:6] + rays[..., :3] * depth,         # ray origin + direction x depth
+            "world_points": world_points,
             "world_points_conf": conf,
             "depth": depth,
             "depth_conf": conf,
             "rays": rays,
-            "pose_enc": self.camera_head(cat(cam_tokens)),
+            "pose_enc": pose_enc,
+            "poses": c2w,
+            "intrinsics": K,
         }
 
     def decode_cameras(self, z, pos):

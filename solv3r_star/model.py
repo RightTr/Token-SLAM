@@ -106,8 +106,14 @@ class Solv3R(nn.Module):
                 pass
             checkpoint = hf_hub_download(checkpoint, WEIGHTS_FILE)
         model = cls()
-        model.load_state_dict(remap_checkpoint(load_file(checkpoint)), strict=True)
+        missing, unexpected = model.load_state_dict(remap_checkpoint(load_file(checkpoint)), strict=False)
+        new_prefixes = ("net.conditioning.", "net.pose_encoder.", "net.depth_encoder.")
+        if unexpected or any(not key.startswith(new_prefixes) for key in missing):
+            raise RuntimeError(f"checkpoint mismatch: missing={missing}, unexpected={unexpected}")
         model.requires_grad_(False)
+        model.net.conditioning.requires_grad_(True)
+        model.net.pose_encoder.requires_grad_(True)
+        model.net.depth_encoder.requires_grad_(True)
         model.source = os.path.abspath(checkpoint)       # the weights file that was loaded
         return model.eval().to(device)
 
@@ -188,12 +194,25 @@ class Solv3R(nn.Module):
         return self.net.block.forward_cached(z, ctx.x0, ctx.pos, cache)
 
     # ------------------------------------------------------------------ decoding
-    @torch.no_grad()
-    def decode(self, z, ctx: Context):
-        """Outputs of every view: depth (S, H, W, 1), depth_conf (S, H, W), rays (S, H, W, 6), world_points
-        (S, H, W, 3, ray origin + direction x depth), world_points_conf (= depth_conf), pose_enc (S, 9, camera head)."""
+    def decode(self, z, ctx: Context, intrinsics=None, poses=None, depth=None):
+        """Joint pose/depth decode with optional fixed geometry and shared intrinsics."""
         with autocast():
-            return self.net.decode(z, ctx.H, ctx.W, ctx.pos)
+            return self.net.decode(z, ctx.H, ctx.W, ctx.pos, K=intrinsics, poses=poses, depth=depth)
+
+    def decode_pose(self, z, ctx: Context, depth=None, intrinsics=None):
+        """Camera-to-world poses; a fixed depth can condition this branch independently."""
+        with autocast():
+            return self.net.decode_pose(z, ctx.H, ctx.W, ctx.pos, depth=depth, K=intrinsics)
+
+    def decode_depth(self, z, ctx: Context, poses=None):
+        """Depth maps; fixed camera-to-world poses can condition this branch independently."""
+        with autocast():
+            return self.net.decode_depth(z, ctx.H, ctx.W, ctx.pos, poses=poses)
+
+    def decode_intrinsics(self, z, ctx: Context):
+        """One shared intrinsics matrix predicted by the original camera head."""
+        with autocast():
+            return self.net.decode_intrinsics(z, ctx.H, ctx.W, ctx.pos)
 
     @torch.no_grad()
     def decode_cameras(self, z, ctx: Context):
