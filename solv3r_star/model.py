@@ -107,10 +107,13 @@ class Solv3R(nn.Module):
             checkpoint = hf_hub_download(checkpoint, WEIGHTS_FILE)
         model = cls()
         missing, unexpected = model.load_state_dict(remap_checkpoint(load_file(checkpoint)), strict=False)
-        if unexpected or any(not key.startswith("net.conditioning.") for key in missing):
+        condition_prefixes = ("net.block.pose_frame_condition.", "net.block.pose_global_condition.",
+                              "net.block.depth_frame_condition.", "net.block.depth_global_condition.")
+        if unexpected or any(not key.startswith(condition_prefixes) for key in missing):
             raise RuntimeError(f"checkpoint mismatch: missing={missing}, unexpected={unexpected}")
         model.requires_grad_(False)
-        model.net.conditioning.requires_grad_(True)
+        for name in ("pose_frame_condition", "pose_global_condition", "depth_frame_condition", "depth_global_condition"):
+            getattr(model.net.block, name).requires_grad_(True)
         model.source = os.path.abspath(checkpoint)       # the weights file that was loaded
         return model.eval().to(device)
 
@@ -149,19 +152,45 @@ class Solv3R(nn.Module):
         return torch.cat([z, self.start(new).to(z.dtype)]), Context.cat([ctx, new])
 
     # ------------------------------------------------------------------ one solver call
-    @torch.no_grad()
-    def step(self, z, ctx: Context):
+    def step(self, z, ctx: Context, modulation=None):
         """One call: frame attention within each view, global attention across all views, one state scale.
         step, cache and step_cached run in the caller's precision: call them inside autocast(), as solve() does."""
-        return self.net.block(z, ctx.x0, ctx.pos)
+        frame_mod, global_mod = (None, None) if modulation is None else modulation
+        return self.net.block(z, ctx.x0, ctx.pos, frame_mod=frame_mod, global_mod=global_mod)
 
-    @torch.no_grad()
-    def solve(self, ctx: Context, calls, z=None):
-        """`calls` calls from the state z (default: the start state, the encodings). Returns the new state."""
+    def prepare_condition(self, z_prior, pose_mask=None, depth_mask=None):
+        """Compute historical modulation once for the entire solver loop."""
+        if z_prior is None:
+            return None
+        block = self.net.block
+        frame_mod = global_mod = None
+        for mode, mask in (("pose", pose_mask), ("depth", depth_mask)):
+            if mask is None:
+                continue
+            condition = self.net.extract_condition(z_prior.detach(), mode)
+            weight = mask.to(device=condition.device, dtype=condition.dtype)[:, None, None]
+            frame = getattr(block, f"{mode}_frame_condition")(condition)
+            glob = getattr(block, f"{mode}_global_condition")(condition)
+            frame = tuple(weight * m for m in frame)
+            glob = tuple(weight * m for m in glob)
+            frame_mod = frame if frame_mod is None else tuple(a + b for a, b in zip(frame_mod, frame))
+            global_mod = glob if global_mod is None else tuple(a + b for a, b in zip(global_mod, glob))
+        return frame_mod, global_mod
+
+    def solve(self, ctx: Context, calls, z=None, z_prior=None, pose_mask=None, depth_mask=None):
+        """Run the shared solver; a shorter historical state covers the leading views only."""
         z = self.start(ctx) if z is None else z
+        if z_prior is not None and z_prior.shape[0] < z.shape[0]:
+            old, new = z_prior.shape[0], z.shape[0] - z_prior.shape[0]
+            z_prior = torch.cat((z_prior, z[old:].detach()), dim=0)
+            if pose_mask is not None:
+                pose_mask = torch.cat((pose_mask[:old], pose_mask.new_zeros(new)))
+            if depth_mask is not None:
+                depth_mask = torch.cat((depth_mask[:old], depth_mask.new_zeros(new)))
         with autocast():
+            modulation = self.prepare_condition(z_prior, pose_mask, depth_mask)
             for _ in range(calls):
-                z = self.step(z, ctx)
+                z = self.step(z, ctx, modulation=modulation)
         return z
 
     @torch.no_grad()
@@ -191,25 +220,28 @@ class Solv3R(nn.Module):
         return self.net.block.forward_cached(z, ctx.x0, ctx.pos, cache)
 
     # ------------------------------------------------------------------ decoding
-    def decode(self, z, ctx: Context, intrinsics=None, z_pose=None, z_depth=None,
-               fixed_pose=False, fixed_depth=False):
-        """Joint decode; historical branch states can provide fixed features."""
+    def decode(self, z, ctx: Context, intrinsics=None):
+        """Original ray-based geometry readout; known intrinsics can be carried alongside it."""
         with autocast():
-            return self.net.decode(z, ctx.H, ctx.W, ctx.pos, K=intrinsics, z_pose=z_pose, z_depth=z_depth,
-                                   fixed_pose=fixed_pose, fixed_depth=fixed_depth)
+            result = self.net.decode(z, ctx.H, ctx.W, ctx.pos)
+        if intrinsics is not None:
+            result["intrinsics"] = intrinsics
+        return result
 
-    def decode_pose(self, z, ctx: Context, z_depth=None):
-        """Camera-to-world poses, optionally conditioned on historical depth state."""
+    def decode_pose(self, z, ctx: Context):
+        """Camera-to-world poses from the original ray decoder and camera head."""
         with autocast():
-            return self.net.decode_pose(z, ctx.H, ctx.W, ctx.pos, z_depth=z_depth)
+            return self.net.decode_pose(z, ctx.H, ctx.W, ctx.pos)
 
-    def decode_depth(self, z, ctx: Context, z_pose=None):
-        """Depth maps, optionally conditioned on historical pose state."""
+    def decode_depth(self, z, ctx: Context):
+        """Depth maps from the original depth decoder."""
         with autocast():
-            return self.net.decode_depth(z, ctx.H, ctx.W, ctx.pos, z_pose=z_pose)
+            return self.net.decode_depth(z, ctx.H, ctx.W, ctx.pos)
 
-    def decode_intrinsics(self, z, ctx: Context):
-        """One shared intrinsics matrix predicted by the original camera head."""
+    def decode_intrinsics(self, z, ctx: Context, intrinsics=None):
+        """Known shared K, or one predicted by the original camera head."""
+        if intrinsics is not None:
+            return intrinsics
         with autocast():
             return self.net.decode_intrinsics(z, ctx.H, ctx.W, ctx.pos)
 

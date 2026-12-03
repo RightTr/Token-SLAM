@@ -8,6 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from .conditioning import SpatialCondition
 from .layers import Attention, LayerScale, Mlp
 
 
@@ -23,10 +24,17 @@ class GatedAttentionBlock(nn.Module):
         self.mlp = Mlp(dim, int(dim * mlp_ratio))
         self.ls2 = LayerScale(dim, init_values)
 
-    def forward(self, x, gates, pos=None, attn_fn=None):
-        h = self.ls1(attn_fn(self.norm1(x)) if attn_fn is not None else self.attn(self.norm1(x), pos=pos))
+    def forward(self, x, gates, pos=None, attn_fn=None, modulation=None):
+        h = self.norm1(x)
+        if modulation is not None:
+            gamma_a, beta_a, gamma_f, beta_f = modulation
+            h = (1 + gamma_a) * h + beta_a
+        h = self.ls1(attn_fn(h) if attn_fn is not None else self.attn(h, pos=pos))
         x = x + gates[0] * h
-        x = x + gates[1] * self.ls2(self.mlp(self.norm2(x)))
+        h = self.norm2(x)
+        if modulation is not None:
+            h = (1 + gamma_f) * h + beta_f
+        x = x + gates[1] * self.ls2(self.mlp(h))
         return gates[2] * x
 
 
@@ -66,17 +74,23 @@ class SolverBlock(nn.Module):
         self.inj_norm = nn.LayerNorm(dim, elementwise_affine=False)
         self.inj = nn.Linear(dim, dim)
         self.register_buffer("target_rms", torch.ones(4))
+        self.pose_frame_condition = SpatialCondition(dim=dim)
+        self.pose_global_condition = SpatialCondition(dim=dim)
+        self.depth_frame_condition = SpatialCondition(dim=dim)
+        self.depth_global_condition = SpatialCondition(dim=dim)
 
-    def _frame(self, z, x0, pos):
-        return self.frame_attn(z + self.inj(self.inj_norm(x0)), self.g_frame, pos)
+    def _frame(self, z, x0, pos, modulation=None):
+        return self.frame_attn(z + self.inj(self.inj_norm(x0)), self.g_frame, pos, modulation=modulation)
 
     def _rescale(self, y, rms):
         return y * (self.target_rms[3] / rms).to(y.dtype)
 
-    def forward(self, z, x0, pos):
+    def forward(self, z, x0, pos, frame_mod=None, global_mod=None):
         S, P, C = z.shape
-        y = self._frame(z, x0, pos)
-        y = self.global_attn(y.reshape(1, S * P, C), self.g_global)
+        y = self._frame(z, x0, pos, frame_mod)
+        if global_mod is not None:
+            global_mod = tuple(m.reshape(1, S * P, C) for m in global_mod)
+        y = self.global_attn(y.reshape(1, S * P, C), self.g_global, modulation=global_mod)
         rms = y.float().pow(2).mean((1, 2), keepdim=True).clamp_min(1e-12).sqrt()
         return self._rescale(y, rms).reshape(S, P, C)
 

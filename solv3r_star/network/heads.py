@@ -105,13 +105,9 @@ class DecoderHead(nn.Module):
 
     def forward(self, x, H, W, patch_start_idx=0, pos=None):
         """x (B, N, in_dim) -> (B, out_dim, H, W) and the transformer features."""
-        features = self.tokens(x, pos)
-        return self.dense(features, H, W, patch_start_idx), features
-
-    def dense(self, features, H, W, patch_start_idx=0):
-        """Dense output from already decoded tokens."""
-        B = features.shape[0]
+        B = x.shape[0]
         ph, pw = H // self.patch_size, W // self.patch_size
+        features = self.tokens(x, pos)
         x = self.norm(features)[:, patch_start_idx:]
         if self.head_type == "conv":
             aspect_ratio = W / H
@@ -129,7 +125,7 @@ class DecoderHead(nn.Module):
                 x = self.head(x.float())
                 x = x.transpose(-1, -2).view(B, -1, ph, pw)
                 x = F.pixel_shuffle(x, self.patch_size)
-        return x
+        return x, features
 
 
 class CameraHead(nn.Module):

@@ -1,34 +1,16 @@
-"""Spatial conditioning for the pose and depth decoders."""
+"""Zero-initialized spatial modulation from historical decoder projections."""
 from __future__ import annotations
 
-import torch
 from torch import nn
 
 
-def camera_rays(K, h, w, device):
-    y, x = torch.meshgrid(torch.arange(h, device=device) + .5,
-                          torch.arange(w, device=device) + .5, indexing="ij")
-    pixels = torch.stack((x, y, torch.ones_like(x)), dim=-1)
-    return torch.einsum("ij,hwj->hwi", torch.linalg.inv(K.float()), pixels)
-
-
-class SpatialAdaLN(nn.Module):
-    """Zero-initialized residual modulation at each decoder token."""
-
-    def __init__(self, dim):
+class SpatialCondition(nn.Module):
+    def __init__(self, cond_dim=384, hidden_dim=256, dim=768):
         super().__init__()
-        self.norm = nn.LayerNorm(dim, elementwise_affine=False)
-        self.modulation = nn.Linear(dim, 2 * dim)
-        nn.init.zeros_(self.modulation.weight)
-        nn.init.zeros_(self.modulation.bias)
+        self.geometry = nn.Sequential(nn.LayerNorm(cond_dim), nn.Linear(cond_dim, hidden_dim))
+        self.output = nn.Sequential(nn.SiLU(), nn.Linear(hidden_dim, 4 * dim))
+        nn.init.zeros_(self.output[-1].weight)
+        nn.init.zeros_(self.output[-1].bias)
 
-    def forward(self, x, condition):
-        gamma, beta = self.modulation(condition).chunk(2, dim=-1)
-        return x + gamma * self.norm(x) + beta
-
-
-class BidirectionalAdaLN(nn.Module):
-    def __init__(self, dim, depth):
-        super().__init__()
-        self.depth_to_pose = nn.ModuleList(SpatialAdaLN(dim) for _ in range(depth))
-        self.pose_to_depth = nn.ModuleList(SpatialAdaLN(dim) for _ in range(depth))
+    def forward(self, condition):
+        return self.output(self.geometry(condition)).chunk(4, dim=-1)
