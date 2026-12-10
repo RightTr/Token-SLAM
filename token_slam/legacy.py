@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
-from utils.images import load_images
+from token_slam.dataloader import load_images
 from eval.export import write_ply
 from eval.streaming import StreamResult
 from eval.viewer import save_stream_viewer

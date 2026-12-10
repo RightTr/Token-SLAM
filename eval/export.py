@@ -101,7 +101,7 @@ def save_solve(prefix, images, pred, names=None, keep=1.0, sky=False, html=False
     """Saves a decoded solve (Solv3R.decode) as <prefix>.npz (c2w, K, depth, depth_conf) and <prefix>.ply, the points the
     viewer shows (scene_points; view_keep: meta["view_keep"] of the viewer's pack). sky=True leaves the sky out.
     html=True also writes a simple viewer <prefix>.html (the examples write the demo's viewer with solv3r.viewer)."""
-    from solv3r_star.model import cameras_from_pose_enc
+    from token_slam.solv3r_star.model import cameras_from_pose_enc
 
     hw = tuple(pred["depth"].shape[1:3])
     c2w, K = cameras_from_pose_enc(pred["pose_enc"], hw)

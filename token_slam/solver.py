@@ -1,6 +1,6 @@
 """Thin wrapper around the pinned upstream Solv3R solver primitives."""
 import torch
-from solv3r_star.model import autocast
+from token_slam.solv3r_star.model import autocast
 
 
 class TokenSolver:

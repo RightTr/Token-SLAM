@@ -7,3 +7,5 @@ outputs/
 checkpoints/
 
 data
+
+token_slam/__pycache__

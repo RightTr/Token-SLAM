@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import torch
 
-from solv3r_star.model import Context, autocast, cameras_from_pose_enc
+from token_slam.solv3r_star.model import Context, autocast, cameras_from_pose_enc
 
 
 @dataclass

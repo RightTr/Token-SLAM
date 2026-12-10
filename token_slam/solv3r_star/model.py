@@ -158,7 +158,7 @@ class Solv3R(nn.Module):
         frame_mod, global_mod = (None, None) if modulation is None else modulation
         return self.net.block(z, ctx.x0, ctx.pos, frame_mod=frame_mod, global_mod=global_mod)
 
-    def prepare_condition(self, z_prior, pose_mask=None, depth_mask=None):
+    def prepare_condition(self, z_prior, pose_mask=None, depth_mask=None, projection_swap=False):
         """Compute historical modulation once for the entire solver loop."""
         if z_prior is None:
             return None
@@ -167,7 +167,8 @@ class Solv3R(nn.Module):
         for mode, mask in (("pose", pose_mask), ("depth", depth_mask)):
             if mask is None:
                 continue
-            condition = self.net.extract_condition(z_prior.detach(), mode)
+            source = ("depth" if mode == "pose" else "pose") if projection_swap else mode
+            condition = self.net.extract_condition(z_prior.detach(), source)
             weight = mask.to(device=condition.device, dtype=condition.dtype)[:, None, None]
             frame = getattr(block, f"{mode}_frame_condition")(condition)
             glob = getattr(block, f"{mode}_global_condition")(condition)

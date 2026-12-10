@@ -4,8 +4,8 @@ from pathlib import Path
 import numpy as np
 import torch
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from solv3r_star import Solv3R
-from utils.images import list_images,load_images
+from token_slam.solv3r_star import Solv3R
+from token_slam.dataloader import list_images, load_images
 from eval.streaming import StreamingSolver
 from token_slam import TokenSLAM,Config
 from eval.streaming import _sync
