@@ -2,10 +2,10 @@ device: cuda
 anchors: 4
 anchor_calls: 16
 recent: 4
-memory: 16
-memory_stride: 16
 calls: 4
-refresh_check: 4
-refresh_tau: 0.02
 keyframe_stride: 3
-temporal_radius: 3
+max_candidate_views: 4
+max_held_views: 16
+graph_views: 8
+min_similarity: 0.7
+min_margin: 0.03

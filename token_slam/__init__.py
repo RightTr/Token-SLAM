@@ -1,4 +1,4 @@
-"""Token-SLAM persistent map and S4-compatible continuous solver."""
+"""Graph-guided Token-SLAM."""
 from .config import Config, load_config
 
 __all__ = ["Config", "load_config", "Keyframe", "TokenMap", "TokenSolver", "TokenSLAM"]

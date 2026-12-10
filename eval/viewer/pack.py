@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 import torch
 
-from token_slam.solv3r_star.model import cameras_from_pose_enc
+from token_slam.solv3r.model import cameras_from_pose_enc
 
 SNAPS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)    # calls with a dense snapshot (and the last call)
 

@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 import torch
-from token_slam.solv3r_star.model import Context
+from token_slam.solv3r.model import Context
+from .graph import ObservationGraph
 
 
 @dataclass
@@ -34,6 +35,7 @@ class TokenMap:
         self.frames = {}
         self.edges = set()
         self.anchor_ids = []
+        self.observation_graph = None
 
     def insert(self, frame):
         if frame.id in self.frames: raise ValueError(f'duplicate frame {frame.id}')
@@ -71,24 +73,6 @@ class TokenMap:
         if not f.geometry_valid: raise ValueError(f'geometry for {fid} is missing or stale')
         return f.pose, f.intrinsics, f.depth, f.confidence
 
-    def commit_geometry(self, proposals):
-        """Attach re-decoded legacy geometry only to the state version used to decode it."""
-        prepared = {}
-        for fid, values in proposals.items():
-            f = self.frames[fid]
-            if values['version'] != f.version or f.z is None:
-                raise ValueError('state changed or is missing during geometry decoding')
-            geometry = {k: values[k] for k in ('pose', 'intrinsics', 'depth', 'confidence')}
-            shapes = {'pose': (4, 4), 'intrinsics': (3, 3), 'depth': self.hw, 'confidence': self.hw}
-            for k, value in geometry.items():
-                if tuple(value.shape) != tuple(shapes[k]) or not torch.isfinite(value).all().item():
-                    raise ValueError('invalid re-decoded geometry')
-            prepared[fid] = {k: value.detach().cpu().clone() for k, value in geometry.items()}
-        for fid, geometry in prepared.items():
-            f = self.frames[fid]
-            for k, value in geometry.items(): setattr(f, k, value)
-            f.geometry_version = f.version
-
     def offload(self, ids):
         for fid in ids:
             f = self.frames[fid]
@@ -97,8 +81,7 @@ class TokenMap:
                 if value is not None: setattr(f, name, value.cpu())
 
     def remove_temporary(self, fid):
-        if not self.frames[fid].persistent: del self.frames[fid]
-        else: self.offload([fid])
+        del self.frames[fid]
 
     def save(self, path):
         """Persist keyframes with their state and geometry versions."""
@@ -112,24 +95,25 @@ class TokenMap:
                           'confidence': cpu(f.confidence), 'state_version': f.version,
                           'geometry_version': f.geometry_version, 'update_count': f.update_count})
         torch.save({'hw': self.hw, 'nodes': nodes, 'anchor_ids': self.anchor_ids,
-                    'graph_ids': [n['frame_id'] for n in nodes], 'edges': sorted(self.edges)}, Path(path))
+                    'edges': sorted(self.edges),
+                    'observations': self.observation_graph.state_dict() if self.observation_graph else None},
+                   Path(path))
 
     @classmethod
-    def load_legacy(cls, path):
-        """Import state_bank.pt or states.pt without treating stale geometry as current."""
+    def load(cls, path):
+        """Restore a saved graph map."""
         data = torch.load(Path(path), map_location='cpu', weights_only=True)
         result = cls(data['hw'])
-        result.anchor_ids = list(data.get('anchor_ids', data.get('fixed_ids', [0])))
-        graph_ids = set(data.get('graph_ids', [n['frame_id'] for n in data['nodes']]))
+        result.anchor_ids = list(data['anchor_ids'])
         for n in data['nodes']:
-            frame = Keyframe(id=n['frame_id'], timestamp=n.get('timestamp', float(n['frame_id'])),
+            frame = Keyframe(id=n['frame_id'], timestamp=n['timestamp'],
                              x0=n['x0'].clone(), pos=n['pos'].clone(),
-                             z=None if n.get('z') is None else n['z'].clone(),
-                             pose=n.get('pose'), intrinsics=n.get('intrinsics'), depth=n.get('depth'),
-                             confidence=n.get('confidence'), version=n.get('state_version', 0),
-                             geometry_version=n.get('geometry_version'),
-                             update_count=n.get('update_count', 0),
-                             persistent=n['frame_id'] in graph_ids or n['frame_id'] in result.anchor_ids)
+                             z=n['z'], pose=n['pose'], intrinsics=n['intrinsics'],
+                             depth=n['depth'], confidence=n['confidence'], version=n['state_version'],
+                             geometry_version=n['geometry_version'], update_count=n['update_count'],
+                             persistent=True)
             result.insert(frame)
-        result.edges = {tuple(sorted((e[0], e[1]))) for e in data.get('edges', [])}
+        result.edges = {tuple(e) for e in data['edges']}
+        if data['observations'] is not None:
+            result.observation_graph = ObservationGraph.from_state_dict(data['observations'])
         return result
