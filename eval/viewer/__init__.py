@@ -32,7 +32,7 @@ def save_solve_viewer(path, rec, labels, first_snap=None, title="Solv3R", stats=
 
 
 def save_stream_viewer(path, images, res, labels=None, title="Solv3R", stats=(), **kw):
-    """images (F, 3, H, W) the frames; res: the StreamResult of a StreamingSolver(depth=True) run.  kw:
+    """images (F, 3, H, W) the frames; res: a TokenSLAM StreamResult.  kw:
     pack_stream_result options (sky=True, horizon, per_frame)."""
     tmp = f"{path}.s3r"
     pack_stream_result(tmp, images, res, labels, title=title, **kw)

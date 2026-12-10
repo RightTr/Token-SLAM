@@ -1,10 +1,26 @@
 """S4 continuous streaming with a single owned state map."""
 import time
+from dataclasses import dataclass, field
 import numpy as np
 import torch
-from eval.streaming import StreamResult, _relative, _sync
 from .map import Keyframe, TokenMap
-from .solver import TokenSolver
+from .solver import TokenSolver, _relative
+
+
+@dataclass
+class StreamResult:
+    c2w: np.ndarray
+    c2w_exit: np.ndarray
+    intrinsics: np.ndarray
+    depth: np.ndarray | None = None
+    depth_conf: np.ndarray | None = None
+    refreshed: list = field(default_factory=list)
+    ms_per_frame: float = 0.0
+
+
+def _sync(device):
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
 
 
 class TokenSLAM:

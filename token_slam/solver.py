@@ -1,6 +1,14 @@
 """Thin wrapper around the pinned upstream Solv3R solver primitives."""
 import torch
-from token_slam.solv3r_star.model import autocast
+from token_slam.solv3r_star.model import autocast, cameras_from_pose_enc
+
+
+def _relative(pose_enc, hw):
+    """Camera rotations and centers relative to the first view."""
+    c2w, K = cameras_from_pose_enc(pose_enc, hw)
+    c2w = c2w.double()
+    R0, C0 = c2w[0, :3, :3], c2w[0, :3, 3]
+    return R0.T[None] @ c2w[:, :3, :3], (c2w[:, :3, 3] - C0[None]) @ R0, K
 
 
 class TokenSolver:
@@ -50,7 +58,6 @@ class TokenSolver:
         Legacy files do not preserve each node's decoding scale; require the caller to
         supply the alignment rather than silently presenting local coordinates as world geometry.
         """
-        from eval.streaming import _relative
         ids = list(ids)
         reference_pose = torch.as_tensor(reference_pose).cpu()
         selected = [0] + [i for i in ids if i != 0]

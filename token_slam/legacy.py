@@ -10,7 +10,7 @@ import torch
 from scipy.spatial.transform import Rotation
 from token_slam.dataloader import load_images
 from eval.export import write_ply
-from eval.streaming import StreamResult
+from .system import StreamResult
 from eval.viewer import save_stream_viewer
 from eval.viewer.pack import stream_export, to_u8
 from .frame import Frame, KeyframeDatabase, UniformKeyframeSelector

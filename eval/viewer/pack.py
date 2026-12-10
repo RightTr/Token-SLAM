@@ -499,10 +499,10 @@ def snap_calls(total, start=0):
     return out
 
 
-# ---------------------------------------------------------------------- a stream (solv3r.StreamingSolver)
+# ---------------------------------------------------------------------- a Token-SLAM stream
 def pack_stream_result(path, images, res, labels=None, keep=0.9, per_frame=8000, stride=3, sky=False, exposure=1.0,
                        horizon=None, graze=None, firstseen=False, title=""):   # the viewer's confidence slider does the rest
-    """images (F, 3, H, W) the frames; res a StreamResult of a StreamingSolver run with depth=True."""
+    """images (F, 3, H, W) the frames; res a TokenSLAM StreamResult with depth."""
     S = dict(c2w=res.c2w, c2w_exit=res.c2w_exit, K=res.intrinsics, depth=res.depth, conf=res.depth_conf)
     images = to_u8(images)
     skym = sky_of(images) if sky else None

@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 
 from token_slam.solv3r_star import Solv3R
 from token_slam.dataloader import list_images, load_images
-from eval.streaming import StreamResult
+from token_slam.system import StreamResult
 from eval.viewer import save_stream_viewer
 from eval.viewer.pack import to_u8
 from token_slam import TokenSLAM, load_config
